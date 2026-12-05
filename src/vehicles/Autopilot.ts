@@ -21,11 +21,21 @@ export class Autopilot {
   private readonly track: TrackDefinition;
   /** 0..1 multiplier on the speed target, for giving AI opponents a skill spread. */
   skill: number;
+  /** Signed distance (m, along track-right) from centerline the car starts
+   * at on the grid. Blended out over launchMergeTime so a car starting on
+   * the far side of the road doesn't cut diagonally across the whole track
+   * width toward the centerline in the opening seconds - with several cars
+   * doing that at once from a standing start, their paths cross and they
+   * collide almost immediately. */
+  private startLateralOffset: number;
+  private elapsed = 0;
+  private readonly launchMergeTime = 3.5;
 
-  constructor(track: TrackDefinition, skill = 1) {
+  constructor(track: TrackDefinition, skill = 1, startLateralOffset = 0) {
     this.track = track;
     this.metersPerSample = track.lengthMeters / track.centerline.length;
     this.skill = skill;
+    this.startLateralOffset = startLateralOffset;
   }
 
   private findNearestIndex(pos: THREE.Vector3): number {
@@ -60,7 +70,8 @@ export class Autopilot {
     return this.lastIndex;
   }
 
-  update(vehicle: VehicleDynamics): VehicleInput {
+  update(vehicle: VehicleDynamics, dt = 1 / 120): VehicleInput {
+    this.elapsed += dt;
     const p = vehicle.chassis.position;
     const pos = new THREE.Vector3(p.x, p.y, p.z);
     this.lastIndex = this.findNearestIndex(pos);
@@ -70,7 +81,11 @@ export class Autopilot {
     const lookAheadDist = Math.max(7, Math.min(42, 7 + speedMs * 1.05));
     const stepsAhead = Math.max(1, Math.round(lookAheadDist / this.metersPerSample));
     const targetIdx = (this.lastIndex + stepsAhead) % n;
-    const targetPoint = this.track.centerline[targetIdx];
+    const mergeT = Math.min(1, this.elapsed / this.launchMergeTime);
+    const remainingOffset = this.startLateralOffset * (1 - mergeT);
+    const targetPoint = this.track.centerline[targetIdx]
+      .clone()
+      .addScaledVector(this.track.rightVectors[targetIdx], remainingOffset);
 
     const q = vehicle.chassis.quaternion;
     const quat = new THREE.Quaternion(q.x, q.y, q.z, q.w);
@@ -100,6 +115,9 @@ export class Autopilot {
     const topSpeedMs = vehicle.config.topSpeedHint / 3.6;
     let targetSpeed = maxCurv > 0.0006 ? Math.sqrt((muEff * gravity) / maxCurv) : topSpeedMs;
     targetSpeed = Math.max(9, Math.min(topSpeedMs, targetSpeed)) * this.skill;
+    // Keep the opening-seconds pace modest while cars are still merging off
+    // their grid slots, so a crossing path is a slow nudge, not a t-bone.
+    if (mergeT < 1) targetSpeed = Math.min(targetSpeed, 16 + mergeT * 14);
 
     let throttle = 0;
     let brake = 0;

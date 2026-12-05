@@ -252,11 +252,13 @@ function spawnCar(
   isPlayer: boolean,
   skill: number
 ): RaceCar {
-  // Grid: staggered left/right, progressively further back from the start line.
+  // Grid: staggered left/right, generously spaced so a multi-car launch
+  // doesn't immediately chain-collide (a tight grid combined with every AI
+  // car steering toward the racing line from an offset start caused a pileup).
   const row = Math.floor(gridSlot / 2);
   const side = gridSlot % 2 === 0 ? -1 : 1;
-  const back = 6 + row * 7;
-  const across = side * (trackDef.width * 0.22);
+  const back = 12 + row * 12;
+  const across = side * (trackDef.width * 0.27);
   const startPos = trackDef.startPosition
     .clone()
     .addScaledVector(trackDef.rightVectors[0], across)
@@ -270,12 +272,25 @@ function spawnCar(
   graphics.scene.add(visual.chassis);
   for (const w of visual.wheels) graphics.scene.add(w.group);
 
+  // Seed progressIndex to the car's real grid position (brute-force once,
+  // spawn-time only) instead of defaulting to 0 - a car starting behind the
+  // line is nearest to an index close to the END of the lap, not its start.
+  let nearest = 0;
+  let nearestDist = Infinity;
+  for (let i = 0; i < trackDef.centerline.length; i++) {
+    const d = trackDef.centerline[i].distanceToSquared(startPos);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearest = i;
+    }
+  }
+
   return {
     vehicle,
     visual,
-    autopilot: isPlayer ? null : new Autopilot(trackDef, skill),
+    autopilot: isPlayer ? null : new Autopilot(trackDef, skill, across),
     isPlayer,
-    progressIndex: 0,
+    progressIndex: nearest,
     lapCount: 1,
     lapArmed: false,
     lapTime: 0,
@@ -377,7 +392,12 @@ function updateLapLogic(car: RaceCar, dt: number) {
   const n = track.centerline.length;
   const frac = idx / n;
 
-  if (frac > 0.5) car.lapArmed = true;
+  // Arm only once the car has genuinely reached the far side of the lap.
+  // A plain "frac > 0.5" check falsely arms instantly for any car spawned
+  // behind the start line on the grid (its true nearest point is already at
+  // frac ~0.95+ before it has driven a single meter), which then reads its
+  // very first crossing of the line as completing a lap.
+  if (frac > 0.3 && frac < 0.7) car.lapArmed = true;
   if (car.lapArmed && car.progressIndex / n > 0.85 && frac < 0.15) {
     if (car.bestLap == null || car.lapTime < car.bestLap) car.bestLap = car.lapTime;
     car.lapCount++;
@@ -513,7 +533,7 @@ function step(dt: number) {
   if (!rewinding) {
     const playerInput: VehicleInput =
       playerAutopilotEnabled && playerAutopilot
-        ? playerAutopilot.update(player.vehicle)
+        ? playerAutopilot.update(player.vehicle, dt)
         : {
             throttle: controls.throttle,
             brake: controls.brake,
@@ -526,7 +546,7 @@ function step(dt: number) {
       player!.vehicle.step(physics!, fixedDt, playerInput);
       for (const car of raceCars) {
         if (car.isPlayer || !car.autopilot) continue;
-        const aiInput = car.autopilot.update(car.vehicle);
+        const aiInput = car.autopilot.update(car.vehicle, fixedDt);
         car.vehicle.step(physics!, fixedDt, aiInput);
       }
       captureRewindFrame();

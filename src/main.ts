@@ -45,6 +45,8 @@ interface RaceCar {
   bestLap: number | null;
   finished: boolean;
   finishOrder: number | null;
+  aliveTime: number;
+  stuckTimer: number;
 }
 
 let physics: PhysicsWorld | null = null;
@@ -297,7 +299,28 @@ function spawnCar(
     bestLap: null,
     finished: false,
     finishOrder: null,
+    aliveTime: 0,
+    stuckTimer: 0,
   };
+}
+
+/** Safety net for the rigid-body pileup that can still wedge an AI car
+ * against another at launch even with the lateral-merge blend: if an AI
+ * car's speed stays near zero for too long after its own grace period,
+ * pop it sideways and forward with a small impulse to break the contact
+ * rather than leaving it stuck for the rest of the race. */
+function unstickCar(car: RaceCar) {
+  const chassis = car.vehicle.chassis;
+  const q = chassis.quaternion;
+  const quat = new THREE.Quaternion(q.x, q.y, q.z, q.w);
+  const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(quat);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(quat);
+  const side = Math.random() < 0.5 ? -1 : 1;
+  chassis.position.x += right.x * side * 1.4 + forward.x * 1.0;
+  chassis.position.y += 0.4;
+  chassis.position.z += right.z * side * 1.4 + forward.z * 1.0;
+  chassis.velocity.set(forward.x * 6, 1.5, forward.z * 6);
+  chassis.angularVelocity.set(0, 0, 0);
 }
 
 function startRace(setup: RaceSetup) {
@@ -553,6 +576,20 @@ function step(dt: number) {
     });
 
     for (const car of raceCars) updateLapLogic(car, dt);
+
+    for (const car of raceCars) {
+      if (car.isPlayer) continue;
+      car.aliveTime += dt;
+      if (car.aliveTime > 2.5 && car.vehicle.speedKmh < 4) {
+        car.stuckTimer += dt;
+        if (car.stuckTimer > 1.5) {
+          unstickCar(car);
+          car.stuckTimer = 0;
+        }
+      } else {
+        car.stuckTimer = 0;
+      }
+    }
   }
 
   for (const car of raceCars) syncVisual(car, dt, car.isPlayer ? controls.brake : 0);

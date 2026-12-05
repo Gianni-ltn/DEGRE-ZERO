@@ -578,7 +578,17 @@ function step(dt: number) {
     for (const car of raceCars) updateLapLogic(car, dt);
 
     for (const car of raceCars) {
-      if (car.isPlayer) continue;
+      // Only cars currently under autopilot control get auto-unstuck: AI
+      // opponents always, and the player too while the autopilot assist is
+      // toggled on (used for demo/benchmark footage) - but never while a
+      // human is manually driving, since an intentional stop shouldn't be
+      // yanked out from under them.
+      const autopilotActive = car.isPlayer ? playerAutopilotEnabled : true;
+      if (!autopilotActive) {
+        car.aliveTime = 0;
+        car.stuckTimer = 0;
+        continue;
+      }
       car.aliveTime += dt;
       if (car.aliveTime > 2.5 && car.vehicle.speedKmh < 4) {
         car.stuckTimer += dt;

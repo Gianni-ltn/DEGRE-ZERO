@@ -304,22 +304,25 @@ function spawnCar(
   };
 }
 
-/** Safety net for the rigid-body pileup that can still wedge an AI car
- * against another at launch even with the lateral-merge blend: if an AI
- * car's speed stays near zero for too long after its own grace period,
- * pop it sideways and forward with a small impulse to break the contact
- * rather than leaving it stuck for the rest of the race. */
+/** Safety net for an autopilot-controlled car that gets wedged against
+ * another at launch, or rolls/launches off-track entirely (observed during
+ * testing: a car tumbling off a jump can land on its side off the drivable
+ * surface, where its wheels never find ground again and it sits "stuck" at
+ * ~0km/h indefinitely). A small local nudge only fixes the first case, so
+ * this instead teleports the car back onto the track centerline at its own
+ * last-known progress point, facing the track direction, rather than all
+ * the way back to the start line. */
 function unstickCar(car: RaceCar) {
+  if (!track) return;
+  const n = track.centerline.length;
+  const point = track.centerline[car.progressIndex];
+  const nextPoint = track.centerline[(car.progressIndex + 1) % n];
+  const dir = new THREE.Vector3().subVectors(nextPoint, point);
+  const heading = Math.atan2(dir.x, dir.z);
   const chassis = car.vehicle.chassis;
-  const q = chassis.quaternion;
-  const quat = new THREE.Quaternion(q.x, q.y, q.z, q.w);
-  const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(quat);
-  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(quat);
-  const side = Math.random() < 0.5 ? -1 : 1;
-  chassis.position.x += right.x * side * 1.4 + forward.x * 1.0;
-  chassis.position.y += 0.4;
-  chassis.position.z += right.z * side * 1.4 + forward.z * 1.0;
-  chassis.velocity.set(forward.x * 6, 1.5, forward.z * 6);
+  chassis.position.set(point.x, point.y + car.vehicle.config.cogHeight + 0.6, point.z);
+  chassis.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), heading);
+  chassis.velocity.set(0, 0, 0);
   chassis.angularVelocity.set(0, 0, 0);
 }
 

@@ -1,0 +1,259 @@
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { type VehicleConfig } from "./VehicleConfig";
+
+export interface WheelMesh {
+  group: THREE.Group;
+  tire: THREE.Mesh;
+}
+
+export interface VehicleVisual {
+  chassis: THREE.Group;
+  wheels: WheelMesh[];
+  brakeLights: THREE.Mesh[];
+}
+
+function paintMaterial(color: string) {
+  return new THREE.MeshPhysicalMaterial({
+    color,
+    metalness: 0.5,
+    roughness: 0.28,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.6,
+  });
+}
+
+const carbon = new THREE.MeshStandardMaterial({
+  color: 0x0c0d10,
+  metalness: 0.2,
+  roughness: 0.45,
+});
+
+const darkTrim = new THREE.MeshStandardMaterial({
+  color: 0x111214,
+  metalness: 0.6,
+  roughness: 0.4,
+});
+
+const glass = new THREE.MeshPhysicalMaterial({
+  color: 0x0b1620,
+  metalness: 0,
+  roughness: 0.05,
+  transmission: 0.85,
+  thickness: 0.05,
+  transparent: true,
+  opacity: 0.55,
+});
+
+function makeWheel(radius: number, width: number): WheelMesh {
+  const group = new THREE.Group();
+  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 24, 1, false);
+  tireGeo.rotateZ(Math.PI / 2);
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.85, metalness: 0.05 });
+  const tire = new THREE.Mesh(tireGeo, tireMat);
+  tire.castShadow = true;
+  tire.receiveShadow = true;
+  group.add(tire);
+
+  const rimGeo = new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, width * 1.02, 6, 1, false);
+  rimGeo.rotateZ(Math.PI / 2);
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xd7d9dc, metalness: 0.9, roughness: 0.25 });
+  const rim = new THREE.Mesh(rimGeo, rimMat);
+  rim.castShadow = true;
+  group.add(rim);
+
+  return { group, tire };
+}
+
+function box(
+  w: number,
+  h: number,
+  d: number,
+  mat: THREE.Material,
+  x = 0,
+  y = 0,
+  z = 0
+): THREE.Mesh {
+  // Rounded edges read as a modeled body panel instead of a cardboard box -
+  // by far the highest-leverage change for making the primitive-built cars
+  // look less like a papercraft kit.
+  const smallest = Math.min(w, h, d);
+  const radius = Math.min(smallest * 0.18, smallest * 0.45, 0.05);
+  const geo = new RoundedBoxGeometry(w, h, d, 3, Math.max(0.002, radius));
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+/** Builds a distinct low-poly-but-PBR silhouette per discipline. All shapes are
+ * procedural (boxes/cylinders/cones) so no external, licensed 3D assets are used. */
+function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: THREE.Mesh[] } {
+  const g = new THREE.Group();
+  const paint = paintMaterial(config.livery.primary);
+  const accent = paintMaterial(config.livery.secondary);
+  const brakeLights: THREE.Mesh[] = [];
+  const L = config.length;
+  const W = config.width;
+  const H = config.height;
+
+  switch (config.discipline) {
+    case "openwheel": {
+      const tub = box(W * 0.42, H * 0.5, L * 0.55, paint, 0, H * 0.15, L * 0.02);
+      g.add(tub);
+      const nose = new THREE.Mesh(
+        new THREE.ConeGeometry(W * 0.16, L * 0.32, 8),
+        paint
+      );
+      nose.rotation.x = Math.PI / 2;
+      nose.position.set(0, H * 0.08, L * 0.42);
+      nose.castShadow = true;
+      g.add(nose);
+      const cockpit = box(W * 0.24, H * 0.22, L * 0.18, carbon, 0, H * 0.42, -L * 0.02);
+      g.add(cockpit);
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(W * 0.18, 0.02, 6, 12, Math.PI), darkTrim);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.set(0, H * 0.58, -L * 0.02);
+      g.add(halo);
+      const frontWing = box(W * 0.95, 0.05, L * 0.12, accent, 0, H * 0.02, L * 0.5);
+      g.add(frontWing);
+      const rearWing = box(W * 0.85, 0.06, L * 0.1, accent, 0, H * 0.62, -L * 0.42);
+      g.add(rearWing);
+      const wingPylonL = box(0.04, H * 0.25, 0.04, darkTrim, -W * 0.3, H * 0.45, -L * 0.42);
+      const wingPylonR = box(0.04, H * 0.25, 0.04, darkTrim, W * 0.3, H * 0.45, -L * 0.42);
+      g.add(wingPylonL, wingPylonR);
+      const sidepodL = box(W * 0.14, H * 0.28, L * 0.28, accent, -W * 0.32, H * 0.18, -L * 0.05);
+      const sidepodR = box(W * 0.14, H * 0.28, L * 0.28, accent, W * 0.32, H * 0.18, -L * 0.05);
+      g.add(sidepodL, sidepodR);
+      break;
+    }
+    case "gt": {
+      const cabin = box(W * 0.85, H * 0.42, L * 0.4, paint, 0, H * 0.62, -L * 0.02);
+      const lower = box(W * 0.96, H * 0.42, L * 0.86, paint, 0, H * 0.32, 0);
+      g.add(lower, cabin);
+      const wshield = box(W * 0.78, H * 0.3, 0.05, glass, 0, H * 0.68, L * 0.2);
+      wshield.rotation.x = -0.35;
+      g.add(wshield);
+      const rearGlass = box(W * 0.78, H * 0.26, 0.05, glass, 0, H * 0.66, -L * 0.22);
+      rearGlass.rotation.x = 0.35;
+      g.add(rearGlass);
+      const splitter = box(W * 0.98, 0.04, L * 0.08, darkTrim, 0, H * 0.06, L * 0.46);
+      g.add(splitter);
+      const wingDeck = box(W * 0.9, 0.03, L * 0.16, darkTrim, 0, H * 0.78, -L * 0.42);
+      const wingL = box(0.04, H * 0.18, 0.04, darkTrim, -W * 0.35, H * 0.68, -L * 0.42);
+      const wingR = box(0.04, H * 0.18, 0.04, darkTrim, W * 0.35, H * 0.68, -L * 0.42);
+      g.add(wingDeck, wingL, wingR);
+      for (const side of [-1, 1]) {
+        const bl = box(0.12, 0.08, 0.03, new THREE.MeshStandardMaterial({ color: 0xff2222, emissive: 0x660000, emissiveIntensity: 0.6 }), side * W * 0.36, H * 0.56, -L * 0.48);
+        g.add(bl);
+        brakeLights.push(bl);
+      }
+      const stripe = box(W * 0.18, H * 0.03, L * 0.95, accent, 0, H * 0.82, 0);
+      g.add(stripe);
+      break;
+    }
+    case "rally": {
+      const body = box(W * 0.94, H * 0.55, L * 0.78, paint, 0, H * 0.42, 0);
+      g.add(body);
+      const roof = box(W * 0.82, H * 0.3, L * 0.4, paint, 0, H * 0.78, -L * 0.02);
+      g.add(roof);
+      const scoop = box(W * 0.18, H * 0.08, L * 0.16, darkTrim, 0, H * 0.94, L * 0.08);
+      g.add(scoop);
+      const wshield = box(W * 0.7, H * 0.22, 0.05, glass, 0, H * 0.72, L * 0.22);
+      wshield.rotation.x = -0.3;
+      g.add(wshield);
+      const wingDeck = box(W * 0.7, 0.03, L * 0.12, accent, 0, H * 0.72, -L * 0.4);
+      g.add(wingDeck);
+      const guardMat = darkTrim;
+      const wheelbase = config.wheelbase;
+      for (const s of [-1, 1]) {
+        for (const zSign of [1, -1]) {
+          const arch = box(0.06, H * 0.22, 0.5, guardMat, (s * W) / 2, H * 0.34, (zSign * wheelbase) / 2);
+          g.add(arch);
+        }
+      }
+      for (const side of [-1, 1]) {
+        const bl = box(0.14, 0.1, 0.03, new THREE.MeshStandardMaterial({ color: 0xff2222, emissive: 0x660000, emissiveIntensity: 0.6 }), side * W * 0.34, H * 0.5, -L * 0.44);
+        g.add(bl);
+        brakeLights.push(bl);
+      }
+      const spot1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 10), new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xfff3c4, emissiveIntensity: 0.4 }));
+      spot1.rotation.x = Math.PI / 2;
+      spot1.position.set(-W * 0.18, H * 0.36, L * 0.46);
+      const spot2 = spot1.clone();
+      spot2.position.x = W * 0.18;
+      g.add(spot1, spot2);
+      break;
+    }
+    case "prototype": {
+      const tub = box(W * 0.6, H * 0.4, L * 0.5, paint, 0, H * 0.3, 0);
+      g.add(tub);
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(W * 0.28, L * 0.34, 6), paint);
+      nose.rotation.x = Math.PI / 2;
+      nose.position.set(0, H * 0.2, L * 0.42);
+      g.add(nose);
+      const canopy = box(W * 0.34, H * 0.24, L * 0.28, glass, 0, H * 0.52, L * 0.02);
+      g.add(canopy);
+      const fenderL = box(W * 0.2, H * 0.22, L * 0.9, accent, -W * 0.4, H * 0.24, 0);
+      const fenderR = box(W * 0.2, H * 0.22, L * 0.9, accent, W * 0.4, H * 0.24, 0);
+      g.add(fenderL, fenderR);
+      const wingDeck = box(W * 0.92, 0.03, L * 0.14, darkTrim, 0, H * 0.7, -L * 0.44);
+      const wingL = box(0.04, H * 0.2, 0.04, darkTrim, -W * 0.36, H * 0.6, -L * 0.44);
+      const wingR = box(0.04, H * 0.2, 0.04, darkTrim, W * 0.36, H * 0.6, -L * 0.44);
+      g.add(wingDeck, wingL, wingR);
+      for (const side of [-1, 1]) {
+        const bl = box(0.14, 0.06, 0.03, new THREE.MeshStandardMaterial({ color: 0xff2222, emissive: 0x660000, emissiveIntensity: 0.6 }), side * W * 0.3, H * 0.42, -L * 0.46);
+        g.add(bl);
+        brakeLights.push(bl);
+      }
+      break;
+    }
+    case "stockcar": {
+      const lower = box(W * 0.98, H * 0.44, L * 0.9, paint, 0, H * 0.3, 0);
+      const cabin = box(W * 0.8, H * 0.32, L * 0.42, paint, 0, H * 0.58, -L * 0.03);
+      g.add(lower, cabin);
+      const wshield = box(W * 0.72, H * 0.24, 0.05, glass, 0, H * 0.66, L * 0.2);
+      wshield.rotation.x = -0.32;
+      g.add(wshield);
+      const grille = box(W * 0.7, H * 0.14, 0.04, darkTrim, 0, H * 0.24, L * 0.46);
+      g.add(grille);
+      const wingDeck = box(W * 0.92, 0.04, L * 0.12, accent, 0, H * 0.72, -L * 0.42);
+      const wingL = box(0.04, H * 0.14, 0.04, darkTrim, -W * 0.36, H * 0.65, -L * 0.42);
+      const wingR = box(0.04, H * 0.14, 0.04, darkTrim, W * 0.36, H * 0.65, -L * 0.42);
+      g.add(wingDeck, wingL, wingR);
+      const numberPlate = box(W * 0.3, H * 0.2, 0.02, accent, -W * 0.28, H * 0.5, 0.02);
+      numberPlate.rotation.y = Math.PI / 2;
+      g.add(numberPlate);
+      for (const side of [-1, 1]) {
+        const bl = box(0.16, 0.08, 0.03, new THREE.MeshStandardMaterial({ color: 0xff2222, emissive: 0x660000, emissiveIntensity: 0.6 }), side * W * 0.32, H * 0.42, -L * 0.47);
+        g.add(bl);
+        brakeLights.push(bl);
+      }
+      break;
+    }
+  }
+
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return { group: g, brakeLights };
+}
+
+export function buildVehicleVisual(config: VehicleConfig): VehicleVisual {
+  const { group: chassis, brakeLights } = buildBody(config);
+
+  const wheels: WheelMesh[] = [];
+  for (let i = 0; i < 4; i++) {
+    const isFront = i < 2;
+    const tire = isFront ? config.tireFront : config.tireRear;
+    const wm = makeWheel(tire.radius, tire.width);
+    wheels.push(wm);
+  }
+
+  return { chassis, wheels, brakeLights };
+}

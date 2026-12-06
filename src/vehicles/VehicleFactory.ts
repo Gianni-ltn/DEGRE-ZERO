@@ -49,6 +49,25 @@ const glass = new THREE.MeshPhysicalMaterial({
   opacity: 0.55,
 });
 
+const headlightMat = new THREE.MeshStandardMaterial({
+  color: 0xfff6d8,
+  emissive: 0xfff6d8,
+  emissiveIntensity: 0.5,
+  roughness: 0.3,
+});
+
+/** Front-facing headlight pair - open-wheelers skip this (real single-
+ * seaters don't carry headlights); rally builds its own spotlight pair
+ * since those sit higher/further apart for off-road visibility. */
+function addHeadlights(g: THREE.Group, size: number, spacing: number, y: number, z: number) {
+  for (const side of [-1, 1]) {
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(size, size, 0.02, 12), headlightMat);
+    hl.rotation.x = Math.PI / 2;
+    hl.position.set(side * spacing, y, z);
+    g.add(hl);
+  }
+}
+
 /** A procedural multi-spoke alloy wheel: outer barrel ring + N radial
  * spokes + a hub cap, instead of the 6-sided cylinder (a visible hexagon)
  * the previous version used as a "rim". The spoke offset is baked into the
@@ -323,6 +342,7 @@ function buildBody(config: VehicleConfig): {
       const rearGlass = box(W * 0.78, H * 0.26, 0.05, glass, 0, H * 0.66, -L * 0.22);
       rearGlass.rotation.x = 0.35;
       g.add(rearGlass);
+      addHeadlights(g, W * 0.07, W * 0.3, H * 0.26, L * 0.49);
       const splitter = box(W * 0.98, 0.04, L * 0.08, darkTrim, 0, H * 0.06, L * 0.46);
       g.add(splitter);
       const wingDeck = box(W * 0.9, 0.03, L * 0.16, darkTrim, 0, H * 0.78, -L * 0.42);
@@ -416,6 +436,7 @@ function buildBody(config: VehicleConfig): {
         tailAmt: 0.3,
       });
       g.add(shell);
+      addHeadlights(g, W * 0.05, W * 0.24, H * 0.18, L * 0.47);
       const canopy = box(W * 0.34, H * 0.22, L * 0.26, glass, 0, H * 0.5, L * 0.02);
       g.add(canopy);
       const fenderL = box(W * 0.2, H * 0.22, L * 0.9, accent, -W * 0.4, H * 0.24, 0);
@@ -461,6 +482,7 @@ function buildBody(config: VehicleConfig): {
       const rearGlass = box(W * 0.7, H * 0.22, 0.05, glass, 0, H * 0.64, -L * 0.2);
       rearGlass.rotation.x = 0.32;
       g.add(rearGlass);
+      addHeadlights(g, W * 0.07, W * 0.32, H * 0.3, L * 0.49);
       const grille = box(W * 0.7, H * 0.14, 0.04, darkTrim, 0, H * 0.24, L * 0.46);
       g.add(grille);
       const wingDeck = box(W * 0.92, 0.04, L * 0.12, accent, 0, H * 0.72, -L * 0.42);

@@ -205,6 +205,10 @@ export class Graphics {
     window.addEventListener("resize", () => this.onResize());
   }
 
+  getSunElevation(): number {
+    return this.sunState.elevation;
+  }
+
   setSun(elevationDeg: number, azimuthDeg: number) {
     this.sunState = { elevation: elevationDeg, azimuth: azimuthDeg };
     const phi = THREE.MathUtils.degToRad(90 - elevationDeg);

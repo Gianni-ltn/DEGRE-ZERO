@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import * as CANNON from "cannon-es";
 import { PhysicsWorld, SURFACES, type SurfaceInfo } from "../physics/PhysicsWorld";
-import { getSurfaceTextures } from "../engine/Textures";
+import { getSurfaceTextures, getFacadeTexture } from "../engine/Textures";
 
 export type TrackStyle = "circuit" | "street" | "oval" | "rally";
 
@@ -552,11 +552,17 @@ export class TrackGenerator {
     if (params.buildingDensity > 0) {
       const count = Math.floor(n * params.buildingDensity);
       const geo = new THREE.BoxGeometry(1, 1, 1);
-      const mat = new THREE.MeshStandardMaterial({ color: 0x8c8f94, roughness: 0.9 });
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: getFacadeTexture(),
+        roughness: 0.85,
+      });
       const buildings = new THREE.InstancedMesh(geo, mat, count);
       buildings.castShadow = true;
       buildings.receiveShadow = true;
       const dummy = new THREE.Object3D();
+      const tint = new THREE.Color();
+      const tints = [0xb8bdc4, 0xc9c2b2, 0xa9b3b8, 0xc4bdb6, 0xaab0bd];
       for (let k = 0; k < count; k++) {
         const i = Math.floor(rng() * n);
         const side = rng() > 0.5 ? 1 : -1;
@@ -569,8 +575,11 @@ export class TrackGenerator {
         dummy.rotation.y = rng() * Math.PI * 2;
         dummy.updateMatrix();
         buildings.setMatrixAt(k, dummy.matrix);
+        tint.set(tints[Math.floor(rng() * tints.length)]);
+        buildings.setColorAt(k, tint);
       }
       buildings.instanceMatrix.needsUpdate = true;
+      if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
       group.add(buildings);
     }
 

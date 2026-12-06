@@ -174,3 +174,46 @@ export function getSurfaceTextures(kind: "asphalt" | "gravel" | "grass"): Surfac
   cache.set(kind, built);
   return built;
 }
+
+let facadeTexture: THREE.CanvasTexture | null = null;
+
+/** A generic tiling office/apartment facade: a grid of window panes (lit
+ * and dark, with a little per-window tint variation) over a plain concrete
+ * base - background buildings only needed one shared texture, not a model
+ * each, to stop reading as flat-painted boxes. Cached since every building
+ * instance shares the one material/texture. */
+export function getFacadeTexture(): THREE.CanvasTexture {
+  if (facadeTexture) return facadeTexture;
+  const size = 256;
+  const { canvas, ctx } = makeCanvas(size);
+  fillNoise(ctx, size, [150, 148, 142], 10, 1);
+
+  const cols = 6;
+  const rows = 10;
+  const cellW = size / cols;
+  const cellH = size / rows;
+  const winW = cellW * 0.62;
+  const winH = cellH * 0.6;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const lit = Math.random() < 0.22;
+      const x = c * cellW + (cellW - winW) / 2;
+      const y = r * cellH + (cellH - winH) / 2;
+      if (lit) {
+        const warm = 200 + Math.random() * 40;
+        ctx.fillStyle = `rgb(${warm}, ${warm * 0.85}, ${warm * 0.55})`;
+      } else {
+        const g = 55 + Math.random() * 35;
+        ctx.fillStyle = `rgb(${g * 0.7}, ${g * 0.85}, ${g})`;
+      }
+      ctx.fillRect(x, y, winW, winH);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  facadeTexture = tex;
+  return tex;
+}

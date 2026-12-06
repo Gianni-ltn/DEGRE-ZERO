@@ -42,6 +42,8 @@ export class Graphics {
   private ssao: SSAOEffect;
   private godRays: GodRaysEffect;
   private sunMesh: THREE.Mesh;
+  private stars!: THREE.Points;
+  private starsMat!: THREE.PointsMaterial;
   quality: Quality = "high";
 
   private sunState: SunState = { elevation: 38, azimuth: 145 };
@@ -97,6 +99,35 @@ export class Graphics {
     skyUniforms["mieCoefficient"].value = 0.006;
     skyUniforms["mieDirectionalG"].value = 0.82;
     this.scene.add(this.sky);
+
+    // -- Stars (night only) -------------------------------------------------
+    // A sphere of points sitting inside the sky dome's radius so they're
+    // not occluded by it; opacity is driven by sun elevation in setSun() so
+    // they're invisible in daylight and fade in as the sun sets.
+    const starCount = 900;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(Math.random() * 0.9); // keep away from the horizon band
+      const r = 3000;
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = r * Math.cos(phi);
+      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+    this.starsMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 6,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.stars = new THREE.Points(starGeo, this.starsMat);
+    this.stars.renderOrder = -1;
+    this.scene.add(this.stars);
+
     this.setSun(this.sunState.elevation, this.sunState.azimuth);
 
     // A small emissive disc standing in for the sun, used as the light
@@ -211,6 +242,7 @@ export class Graphics {
 
   setSun(elevationDeg: number, azimuthDeg: number) {
     this.sunState = { elevation: elevationDeg, azimuth: azimuthDeg };
+    this.starsMat.opacity = THREE.MathUtils.clamp((2 - elevationDeg) / 12, 0, 0.85);
     const phi = THREE.MathUtils.degToRad(90 - elevationDeg);
     const theta = THREE.MathUtils.degToRad(azimuthDeg);
     const dir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);

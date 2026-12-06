@@ -48,7 +48,7 @@ const STYLE_PARAMS: Record<TrackStyle, StyleParams> = {
     numPoints: 16,
     baseRadius: 190,
     radiusVariance: 0.38,
-    elevationVariance: 7,
+    elevationVariance: 4,
     width: 13,
     surface: "asphalt",
     maxBankDeg: 5,

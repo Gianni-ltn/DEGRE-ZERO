@@ -65,6 +65,50 @@ let playerAutopilot: Autopilot | null = null;
 let totalLaps = 3;
 let trackArcLen: number[] = []; // cumulative distance along centerline, index-aligned
 
+// Live reflection probe for the player's car paint: a small cubemap re-rendered
+// from the car's own position every few frames, so the paint shows the actual
+// track and sky around it instead of only the static gradient IBL - the
+// glossy-paint look associated with sim racers like Assetto Corsa.
+let reflectionTarget: THREE.WebGLCubeRenderTarget | null = null;
+let reflectionCamera: THREE.CubeCamera | null = null;
+let reflectionFrame = 0;
+
+function setupReflectionProbe() {
+  disposeReflectionProbe();
+  reflectionTarget = new THREE.WebGLCubeRenderTarget(128, {
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
+  });
+  reflectionCamera = new THREE.CubeCamera(0.5, 800, reflectionTarget);
+  graphics.scene.add(reflectionCamera);
+  if (player) {
+    for (const mat of player.visual.paintMaterials) {
+      mat.envMap = reflectionTarget.texture;
+      mat.envMapIntensity = 1.35;
+    }
+  }
+}
+
+function disposeReflectionProbe() {
+  if (reflectionCamera) graphics.scene.remove(reflectionCamera);
+  if (reflectionTarget) reflectionTarget.dispose();
+  reflectionCamera = null;
+  reflectionTarget = null;
+}
+
+function updateReflectionProbe() {
+  if (!reflectionCamera || !reflectionTarget || !player) return;
+  reflectionFrame++;
+  if (reflectionFrame % 3 !== 0) return;
+  const p = player.visual.chassis.position;
+  reflectionCamera.position.set(p.x, p.y + 0.6, p.z);
+  player.visual.chassis.visible = false;
+  for (const w of player.visual.wheels) w.group.visible = false;
+  reflectionCamera.update(graphics.renderer, graphics.scene);
+  player.visual.chassis.visible = true;
+  for (const w of player.visual.wheels) w.group.visible = true;
+}
+
 function cloneConfig(config: VehicleConfig, overrides: Partial<VehicleConfig> = {}): VehicleConfig {
   return {
     ...config,
@@ -244,6 +288,7 @@ function clearScene() {
   physics = null;
   rewindBuffer = [];
   rewindPlayhead = -1;
+  disposeReflectionProbe();
 }
 
 function spawnCar(
@@ -356,6 +401,7 @@ function startRace(setup: RaceSetup) {
 
   playerAutopilotEnabled = false;
   playerAutopilot = new Autopilot(track, 1);
+  setupReflectionProbe();
 
   hud.setTrackInfo(playerConfig.name, track.name);
   hud.setMinimapTrack(track.centerline.map((p) => ({ x: p.x, z: p.z })));
@@ -668,6 +714,7 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   if (raceActive) step(dt);
+  updateReflectionProbe();
   graphics.render();
 }
 

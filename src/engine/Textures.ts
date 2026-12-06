@@ -70,7 +70,7 @@ function heightToNormalMap(size: number, heightFn: (x: number, y: number) => num
 function configureTiling(tex: THREE.Texture, repeat: number) {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
-  tex.anisotropy = 8;
+  tex.anisotropy = 16;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }

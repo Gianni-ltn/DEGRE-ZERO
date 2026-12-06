@@ -11,6 +11,9 @@ export interface VehicleVisual {
   chassis: THREE.Group;
   wheels: WheelMesh[];
   brakeLights: THREE.Mesh[];
+  /** The body's paint materials (primary + accent), exposed so a dynamic
+   * reflection probe can be wired onto them for the player's car. */
+  paintMaterials: THREE.MeshPhysicalMaterial[];
 }
 
 function paintMaterial(color: string) {
@@ -195,7 +198,11 @@ function buildShell(
 /** Builds a distinct silhouette per discipline. All shapes are procedural
  * (extruded profiles, boxes, cylinders, cones) so no external, licensed 3D
  * assets are used. */
-function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: THREE.Mesh[] } {
+function buildBody(config: VehicleConfig): {
+  group: THREE.Group;
+  brakeLights: THREE.Mesh[];
+  paintMaterials: THREE.MeshPhysicalMaterial[];
+} {
   const g = new THREE.Group();
   const paint = paintMaterial(config.livery.primary);
   const accent = paintMaterial(config.livery.secondary);
@@ -438,11 +445,11 @@ function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: TH
       o.receiveShadow = true;
     }
   });
-  return { group: g, brakeLights };
+  return { group: g, brakeLights, paintMaterials: [paint, accent] };
 }
 
 export function buildVehicleVisual(config: VehicleConfig): VehicleVisual {
-  const { group: chassis, brakeLights } = buildBody(config);
+  const { group: chassis, brakeLights, paintMaterials } = buildBody(config);
 
   const wheels: WheelMesh[] = [];
   for (let i = 0; i < 4; i++) {
@@ -452,5 +459,5 @@ export function buildVehicleVisual(config: VehicleConfig): VehicleVisual {
     wheels.push(wm);
   }
 
-  return { chassis, wheels, brakeLights };
+  return { chassis, wheels, brakeLights, paintMaterials };
 }

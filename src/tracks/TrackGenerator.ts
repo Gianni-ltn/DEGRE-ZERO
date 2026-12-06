@@ -196,8 +196,14 @@ export class TrackGenerator {
       const angle = (i / params.numPoints) * Math.PI * 2;
       const jitter = (rng() - 0.5) * params.radiusVariance;
       const radius = params.baseRadius * (1 + jitter);
+      // Phase step kept small so even the highest-frequency term in
+      // smoothNoise (coefficient 5.1) stays under a quarter-turn between
+      // adjacent control points - at the old 0.9 step it could swing
+      // through more than half a cycle control-point to control-point,
+      // producing a steep enough local grade change for the Catmull-Rom
+      // spline to overshoot into a ramp that launched cars into a rollover.
       const elevation =
-        smoothNoise(seed * 0.01, i * 0.9) * params.elevationVariance;
+        smoothNoise(seed * 0.01, i * 0.25) * params.elevationVariance;
       pts.push(
         new THREE.Vector3(Math.cos(angle) * radius, elevation, Math.sin(angle) * radius)
       );

@@ -223,6 +223,46 @@ function updateDust(dt: number) {
 }
 
 // ---------------------------------------------------------------------------
+// Tire skid marks on tarmac (player wheels only): a pool of flat dark
+// decals dropped behind a wheel while it's sliding hard on grippy asphalt
+// (loose-surface sliding already reads via the dust cloud instead).
+// ---------------------------------------------------------------------------
+const SKID_COUNT = 300;
+const skidGeo = new THREE.PlaneGeometry(0.22, 0.42);
+skidGeo.rotateX(-Math.PI / 2);
+const skidMat = new THREE.MeshBasicMaterial({
+  color: 0x0a0a0a,
+  transparent: true,
+  opacity: 0.4,
+  depthWrite: false,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
+});
+const skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_COUNT);
+skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+const skidHidden = new THREE.Matrix4().makeScale(0, 0, 0);
+for (let i = 0; i < SKID_COUNT; i++) skidMesh.setMatrixAt(i, skidHidden);
+graphics.scene.add(skidMesh);
+let skidCursor = 0;
+const skidDummy = new THREE.Object3D();
+const lastSkidPos: (THREE.Vector3 | null)[] = [null, null, null, null];
+
+function emitSkid(wheelIndex: number, pos: THREE.Vector3, yaw: number) {
+  const last = lastSkidPos[wheelIndex];
+  if (last && last.distanceTo(pos) < 0.18) return;
+  lastSkidPos[wheelIndex] = pos.clone();
+  skidDummy.position.copy(pos);
+  skidDummy.position.y += 0.015; // small offset to avoid z-fighting with the road
+  skidDummy.rotation.set(0, yaw, 0);
+  skidDummy.scale.setScalar(1);
+  skidDummy.updateMatrix();
+  skidMesh.setMatrixAt(skidCursor, skidDummy.matrix);
+  skidCursor = (skidCursor + 1) % SKID_COUNT;
+  skidMesh.instanceMatrix.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------------------
 // Rumble feedback (player only).
 // ---------------------------------------------------------------------------
 let prevSpeedKmh = 0;
@@ -326,6 +366,9 @@ function clearScene() {
   rewindPlayhead = -1;
   disposeReflectionProbe();
   disposePlayerHeadlight();
+  for (let i = 0; i < SKID_COUNT; i++) skidMesh.setMatrixAt(i, skidHidden);
+  skidMesh.instanceMatrix.needsUpdate = true;
+  lastSkidPos.fill(null);
 }
 
 function spawnCar(
@@ -611,6 +654,9 @@ function syncVisual(car: RaceCar, dt: number, brakeInput: number) {
         );
       } else if (w.isGrounded && Math.abs(w.slipRatio) > 0.5) {
         emitDust(basePos, 1, 0x888888);
+        if (w.surfaceGrip >= 0.85) emitSkid(i, basePos, chassisYaw + w.steerAngle);
+      } else if (w.isGrounded && w.surfaceGrip >= 0.85 && Math.abs(w.slipAngle) > 0.22) {
+        emitSkid(i, basePos, chassisYaw + w.steerAngle);
       }
     }
   }

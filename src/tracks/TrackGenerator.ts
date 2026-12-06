@@ -522,30 +522,36 @@ export class TrackGenerator {
       const trunkGeo = new THREE.CylinderGeometry(0.18, 0.22, 2.2, 6);
       const leafGeo = new THREE.ConeGeometry(1.6, 3.4, 7);
       const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 1 });
-      const leafMat = new THREE.MeshStandardMaterial({ color: 0x1f5c2c, roughness: 0.95 });
+      const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
       const count = Math.floor(n * params.treeDensity);
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
       const leaves = new THREE.InstancedMesh(leafGeo, leafMat, count);
       trunks.castShadow = true;
       leaves.castShadow = true;
       const dummy = new THREE.Object3D();
+      const tint = new THREE.Color();
+      const greens = [0x1f5c2c, 0x2a6b34, 0x1a4f26, 0x356e2e, 0x234d20];
       for (let k = 0; k < count; k++) {
         const i = Math.floor(rng() * n);
         const side = rng() > 0.5 ? 1 : -1;
         const dist = params.width / 2 + 8 + rng() * 22;
         const p = centerline[i].clone().addScaledVector(rights[i], side * dist);
+        const scale = 0.7 + rng() * 0.8;
         dummy.position.copy(p);
         dummy.position.y -= 0.2;
-        dummy.scale.setScalar(0.7 + rng() * 0.8);
+        dummy.scale.set(scale * (0.85 + rng() * 0.3), scale, scale * (0.85 + rng() * 0.3));
         dummy.rotation.y = rng() * Math.PI * 2;
         dummy.updateMatrix();
         trunks.setMatrixAt(k, dummy.matrix);
-        dummy.position.y += 2.2 * dummy.scale.y;
+        dummy.position.y += 2.2 * scale;
         dummy.updateMatrix();
         leaves.setMatrixAt(k, dummy.matrix);
+        tint.set(greens[Math.floor(rng() * greens.length)]);
+        leaves.setColorAt(k, tint);
       }
       trunks.instanceMatrix.needsUpdate = true;
       leaves.instanceMatrix.needsUpdate = true;
+      if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
       group.add(trunks, leaves);
     }
 

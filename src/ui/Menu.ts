@@ -2,6 +2,8 @@ import { VEHICLES } from "../vehicles/VehicleConfig";
 import { type TrackStyle } from "../tracks/TrackGenerator";
 import { type Quality } from "../engine/Graphics";
 
+export type TimeOfDay = "day" | "dusk" | "night";
+
 export interface RaceSetup {
   vehicleId: string;
   trackStyle: TrackStyle;
@@ -10,7 +12,14 @@ export interface RaceSetup {
   opponentCount: number;
   assistAbs: boolean;
   assistTc: boolean;
+  timeOfDay: TimeOfDay;
 }
+
+export const TIME_OF_DAY: { id: TimeOfDay; label: string; elevation: number; azimuth: number }[] = [
+  { id: "day", label: "Jour", elevation: 38, azimuth: 145 },
+  { id: "dusk", label: "Crépuscule", elevation: 8, azimuth: 205 },
+  { id: "night", label: "Nuit", elevation: -8, azimuth: 250 },
+];
 
 const TRACK_STYLES: { id: TrackStyle; label: string; desc: string }[] = [
   { id: "circuit", label: "Circuit Permanent", desc: "Grand tracé sinueux avec dénivelé, façon Grand Prix." },
@@ -37,6 +46,7 @@ export class Menu {
   private opponentCount = 4;
   private assistAbs = true;
   private assistTc = true;
+  private timeOfDay: TimeOfDay = "day";
   private onStart: (setup: RaceSetup) => void;
   private onOpenControls: () => void;
 
@@ -78,6 +88,8 @@ export class Menu {
             </div>
             <label>Adversaires IA</label>
             <div class="menu-row opponents"></div>
+            <label>Heure</label>
+            <div class="menu-row time-of-day"></div>
             <label>Assistances</label>
             <div class="menu-row assists">
               <button class="chip assist-abs ${this.assistAbs ? "selected" : ""}">ABS</button>
@@ -143,6 +155,18 @@ export class Menu {
       oppRow.appendChild(btn);
     }
 
+    const todRow = this.root.querySelector(".time-of-day")!;
+    for (const t of TIME_OF_DAY) {
+      const btn = document.createElement("button");
+      btn.className = "chip" + (t.id === this.timeOfDay ? " selected" : "");
+      btn.textContent = t.label;
+      btn.addEventListener("click", () => {
+        this.timeOfDay = t.id;
+        this.render();
+      });
+      todRow.appendChild(btn);
+    }
+
     this.root.querySelectorAll<HTMLButtonElement>("[data-laps]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const delta = parseInt(btn.dataset.laps || "0", 10);
@@ -169,6 +193,7 @@ export class Menu {
         opponentCount: this.opponentCount,
         assistAbs: this.assistAbs,
         assistTc: this.assistTc,
+        timeOfDay: this.timeOfDay,
       });
     });
 

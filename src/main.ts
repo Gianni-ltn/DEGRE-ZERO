@@ -11,7 +11,7 @@ import { buildVehicleVisual, type VehicleVisual } from "./vehicles/VehicleFactor
 import { getVehicleConfig, type VehicleConfig } from "./vehicles/VehicleConfig";
 import { CameraRig } from "./cameras/CameraRig";
 import { HUD } from "./ui/HUD";
-import { Menu, type RaceSetup } from "./ui/Menu";
+import { Menu, type RaceSetup, TIME_OF_DAY } from "./ui/Menu";
 import { ControlsPanel } from "./ui/ControlsPanel";
 import { EngineAudio } from "./audio/EngineAudio";
 import { Autopilot } from "./vehicles/Autopilot";
@@ -94,6 +94,42 @@ function disposeReflectionProbe() {
   if (reflectionTarget) reflectionTarget.dispose();
   reflectionCamera = null;
   reflectionTarget = null;
+}
+
+// A single forward-facing headlight beam for the player's car (one shared
+// light stands in for the pair of headlight meshes - a real light per
+// headlight mesh per car would be needless cost for a beam only the player
+// benefits from seeing). Intensity ramps up as the sun gets low so it's
+// invisible in daylight and a real high-beam at dusk/night.
+let playerHeadlight: THREE.SpotLight | null = null;
+
+function setupPlayerHeadlight() {
+  disposePlayerHeadlight();
+  playerHeadlight = new THREE.SpotLight(0xfff6d8, 0, 55, THREE.MathUtils.degToRad(24), 0.5, 1.3);
+  playerHeadlight.target = new THREE.Object3D();
+  graphics.scene.add(playerHeadlight, playerHeadlight.target);
+}
+
+function disposePlayerHeadlight() {
+  if (playerHeadlight) {
+    graphics.scene.remove(playerHeadlight, playerHeadlight.target);
+  }
+  playerHeadlight = null;
+}
+
+function updatePlayerHeadlight() {
+  if (!playerHeadlight || !player) return;
+  const elevation = graphics.getSunElevation();
+  const t = THREE.MathUtils.clamp((12 - elevation) / 20, 0, 1);
+  playerHeadlight.intensity = t * 22;
+  if (t <= 0) return;
+  const chassis = player.visual.chassis;
+  const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(chassis.quaternion);
+  const pos = chassis.position.clone().addScaledVector(forward, 1.0);
+  pos.y += 0.35;
+  playerHeadlight.position.copy(pos);
+  playerHeadlight.target.position.copy(pos).addScaledVector(forward, 20);
+  playerHeadlight.target.updateMatrixWorld();
 }
 
 function updateReflectionProbe() {
@@ -289,6 +325,7 @@ function clearScene() {
   rewindBuffer = [];
   rewindPlayhead = -1;
   disposeReflectionProbe();
+  disposePlayerHeadlight();
 }
 
 function spawnCar(
@@ -375,6 +412,8 @@ function startRace(setup: RaceSetup) {
   lastRaceSetup = setup;
   clearScene();
   graphics.applyQuality(setup.quality);
+  const tod = TIME_OF_DAY.find((t) => t.id === setup.timeOfDay) ?? TIME_OF_DAY[0];
+  graphics.setSun(tod.elevation, tod.azimuth);
   totalLaps = setup.laps;
   raceFinished = false;
   finishCounter = 0;
@@ -402,6 +441,7 @@ function startRace(setup: RaceSetup) {
   playerAutopilotEnabled = false;
   playerAutopilot = new Autopilot(track, 1);
   setupReflectionProbe();
+  setupPlayerHeadlight();
 
   hud.setTrackInfo(playerConfig.name, track.name);
   hud.setMinimapTrack(track.centerline.map((p) => ({ x: p.x, z: p.z })));
@@ -715,6 +755,7 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (raceActive) step(dt);
   updateReflectionProbe();
+  updatePlayerHeadlight();
   graphics.render();
 }
 

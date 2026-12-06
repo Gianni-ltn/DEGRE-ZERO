@@ -49,9 +49,53 @@ const glass = new THREE.MeshPhysicalMaterial({
   opacity: 0.55,
 });
 
+/** A procedural multi-spoke alloy wheel: outer barrel ring + N radial
+ * spokes + a hub cap, instead of the 6-sided cylinder (a visible hexagon)
+ * the previous version used as a "rim". The spoke offset is baked into the
+ * geometry (not the mesh position) so rotating each spoke mesh about its
+ * local X axis - the wheel's spin axis - actually distributes it radially
+ * around the hub instead of merely sliding it along the parent's Z axis. */
+function buildRim(radius: number, width: number, mat: THREE.Material): THREE.Group {
+  const rim = new THREE.Group();
+  const barrelOuter = radius * 0.62;
+  const barrelInner = radius * 0.5;
+  const hubRadius = radius * 0.16;
+  // Wider than the tire itself so the rim pokes out past the tire's own
+  // flat end-caps instead of being hidden inside them.
+  const depth = width * 1.06;
+
+  const barrelGeo = new THREE.CylinderGeometry(barrelOuter, barrelOuter, depth, 28, 1, true);
+  barrelGeo.rotateZ(Math.PI / 2);
+  const barrel = new THREE.Mesh(barrelGeo, mat);
+  rim.add(barrel);
+
+  // No solid face disc here on purpose: a ring spanning hub-to-barrel would
+  // bury the spokes under a flat disc, leaving no open gaps between them -
+  // the barrel + hub + spokes alone is what actually reads as a wheel.
+  const hubGeo = new THREE.CylinderGeometry(hubRadius, hubRadius, depth * 1.02, 16);
+  hubGeo.rotateZ(Math.PI / 2);
+  const hub = new THREE.Mesh(hubGeo, mat);
+  rim.add(hub);
+
+  const spokeCount = 5;
+  const spokeLen = barrelInner - hubRadius;
+  const spokeGeo = new THREE.BoxGeometry(depth * 0.62, radius * 0.1, spokeLen);
+  spokeGeo.translate(0, 0, hubRadius + spokeLen / 2);
+  for (let i = 0; i < spokeCount; i++) {
+    const spoke = new THREE.Mesh(spokeGeo, mat);
+    spoke.rotation.x = (i / spokeCount) * Math.PI * 2;
+    rim.add(spoke);
+  }
+
+  rim.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.castShadow = true;
+  });
+  return rim;
+}
+
 function makeWheel(radius: number, width: number): WheelMesh {
   const group = new THREE.Group();
-  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 24, 1, false);
+  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 32, 1, false);
   tireGeo.rotateZ(Math.PI / 2);
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.85, metalness: 0.05 });
   const tire = new THREE.Mesh(tireGeo, tireMat);
@@ -59,12 +103,8 @@ function makeWheel(radius: number, width: number): WheelMesh {
   tire.receiveShadow = true;
   group.add(tire);
 
-  const rimGeo = new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, width * 1.02, 6, 1, false);
-  rimGeo.rotateZ(Math.PI / 2);
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xd7d9dc, metalness: 0.9, roughness: 0.25 });
-  const rim = new THREE.Mesh(rimGeo, rimMat);
-  rim.castShadow = true;
-  group.add(rim);
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xd7d9dc, metalness: 0.9, roughness: 0.22 });
+  group.add(buildRim(radius, width, rimMat));
 
   return { group, tire };
 }

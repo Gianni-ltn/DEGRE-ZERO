@@ -80,7 +80,11 @@ export class VehicleDynamics {
     const cogOffset = new CANNON.Vec3(0, config.height / 2 - config.cogHeight, 0);
     this.chassis.addShape(chassisShape, cogOffset);
     this.chassis.position.copy(start);
-    this.chassis.position.y += config.cogHeight + 0.5;
+    // A small clearance above the track surface, not a real drop height -
+    // the previous +0.5 margin meant every car fell half a meter and
+    // slammed onto its suspension at the start of every single race,
+    // visible as a launch bounce/tilt in exactly the first second or two.
+    this.chassis.position.y += config.cogHeight + 0.08;
     this.chassis.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), heading);
     world.world.addBody(this.chassis);
 
@@ -469,7 +473,7 @@ export class VehicleDynamics {
 
   reset(position: CANNON.Vec3, heading: number) {
     this.chassis.position.copy(position);
-    this.chassis.position.y += this.config.cogHeight + 0.5;
+    this.chassis.position.y += this.config.cogHeight + 0.08;
     this.chassis.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), heading);
     this.chassis.velocity.set(0, 0, 0);
     this.chassis.angularVelocity.set(0, 0, 0);

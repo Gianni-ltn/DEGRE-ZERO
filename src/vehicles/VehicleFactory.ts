@@ -75,9 +75,6 @@ function box(
   y = 0,
   z = 0
 ): THREE.Mesh {
-  // Rounded edges read as a modeled body panel instead of a cardboard box -
-  // by far the highest-leverage change for making the primitive-built cars
-  // look less like a papercraft kit.
   const smallest = Math.min(w, h, d);
   const radius = Math.min(smallest * 0.18, smallest * 0.45, 0.05);
   const geo = new RoundedBoxGeometry(w, h, d, 3, Math.max(0.002, radius));
@@ -88,8 +85,116 @@ function box(
   return m;
 }
 
-/** Builds a distinct low-poly-but-PBR silhouette per discipline. All shapes are
- * procedural (boxes/cylinders/cones) so no external, licensed 3D assets are used. */
+/** A silhouette point: [lengthPos, height, cornerRadius?]. lengthPos ranges
+ * roughly -halfLength (rear) to +halfLength (front, +Z is forward); height
+ * is measured up from the body's local ground/sill line. An omitted radius
+ * falls back to the shell's default. */
+type ProfilePt = [number, number, number?];
+
+/** Traces a closed polygon through `points`, replacing every sharp vertex
+ * with a short quadratic-bezier fillet - a cheap way to turn a hand-picked
+ * silhouette polygon into a smooth continuous body line instead of the
+ * sharp-cornered panels a plain Shape would give. */
+function roundedPolygonShape(points: ProfilePt[], defaultRadius: number): THREE.Shape {
+  const n = points.length;
+  const shape = new THREE.Shape();
+  const get = (i: number) => points[((i % n) + n) % n];
+  for (let i = 0; i < n; i++) {
+    const prev = get(i - 1);
+    const cur = get(i);
+    const next = get(i + 1);
+    const toPrev = new THREE.Vector2(prev[0] - cur[0], prev[1] - cur[1]);
+    const toNext = new THREE.Vector2(next[0] - cur[0], next[1] - cur[1]);
+    const dPrev = toPrev.length();
+    const dNext = toNext.length();
+    const radius = cur[2] ?? defaultRadius;
+    const r = Math.max(0.001, Math.min(radius, dPrev * 0.45, dNext * 0.45));
+    const beforePt = new THREE.Vector2(cur[0], cur[1]).addScaledVector(toPrev.normalize(), r);
+    const afterPt = new THREE.Vector2(cur[0], cur[1]).addScaledVector(toNext.normalize(), r);
+    if (i === 0) shape.moveTo(beforePt.x, beforePt.y);
+    else shape.lineTo(beforePt.x, beforePt.y);
+    shape.quadraticCurveTo(cur[0], cur[1], afterPt.x, afterPt.y);
+  }
+  shape.closePath();
+  return shape;
+}
+
+/** Scales the width (local X, post-rotation) of vertices toward the
+ * centerline as they approach the nose or tail tip, so the body narrows in
+ * plan view instead of staying a constant-width slab all the way to the
+ * bumpers - the single biggest giveaway of a "boxy" procedural car. */
+function applyLengthTaper(
+  geo: THREE.BufferGeometry,
+  halfLength: number,
+  noseStart: number,
+  noseAmt: number,
+  tailStart: number,
+  tailAmt: number
+) {
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const zt = halfLength > 0 ? z / halfLength : 0;
+    let scale = 1;
+    if (zt > noseStart) {
+      const k = Math.min(1, (zt - noseStart) / Math.max(0.001, 1 - noseStart));
+      scale = 1 - noseAmt * k * k;
+    } else if (zt < -tailStart) {
+      const k = Math.min(1, (-zt - tailStart) / Math.max(0.001, 1 - tailStart));
+      scale = 1 - tailAmt * k * k;
+    }
+    pos.setX(i, x * scale);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+}
+
+interface TaperOptions {
+  halfLength: number;
+  noseStart: number;
+  noseAmt: number;
+  tailStart: number;
+  tailAmt: number;
+}
+
+/** Builds one continuous body shell by extruding a rounded side-profile
+ * silhouette across the car's width, instead of the disconnected stacked
+ * boxes the previous version used - the panels now read as one modeled
+ * surface rather than a pile of crates. */
+function buildShell(
+  profile: ProfilePt[],
+  defaultRadius: number,
+  width: number,
+  mat: THREE.Material,
+  taper?: TaperOptions
+): THREE.Mesh {
+  const shape = roundedPolygonShape(profile, defaultRadius);
+  const bevel = Math.min(0.045, width * 0.1);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: width,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 3,
+    curveSegments: 8,
+  });
+  geo.translate(0, 0, -width / 2);
+  geo.rotateY(-Math.PI / 2);
+  if (taper) {
+    applyLengthTaper(geo, taper.halfLength, taper.noseStart, taper.noseAmt, taper.tailStart, taper.tailAmt);
+  } else {
+    geo.computeVertexNormals();
+  }
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Builds a distinct silhouette per discipline. All shapes are procedural
+ * (extruded profiles, boxes, cylinders, cones) so no external, licensed 3D
+ * assets are used. */
 function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: THREE.Mesh[] } {
   const g = new THREE.Group();
   const paint = paintMaterial(config.livery.primary);
@@ -98,15 +203,28 @@ function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: TH
   const L = config.length;
   const W = config.width;
   const H = config.height;
+  const hl = L / 2;
 
   switch (config.discipline) {
     case "openwheel": {
-      const tub = box(W * 0.42, H * 0.5, L * 0.55, paint, 0, H * 0.15, L * 0.02);
+      const tubProfile: ProfilePt[] = [
+        [-hl * 0.5, H * 0.12, 0.03],
+        [-hl * 0.42, H * 0.3, 0.05],
+        [-hl * 0.1, H * 0.34, 0.08],
+        [hl * 0.3, H * 0.3, 0.08],
+        [hl * 0.5, H * 0.14, 0.03],
+        [hl * 0.46, H * 0.04, 0.02],
+        [-hl * 0.46, H * 0.04, 0.02],
+      ];
+      const tub = buildShell(tubProfile, H * 0.06, W * 0.4, paint, {
+        halfLength: hl,
+        noseStart: 0.5,
+        noseAmt: 0.55,
+        tailStart: 0.6,
+        tailAmt: 0.4,
+      });
       g.add(tub);
-      const nose = new THREE.Mesh(
-        new THREE.ConeGeometry(W * 0.16, L * 0.32, 8),
-        paint
-      );
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(W * 0.16, L * 0.32, 8), paint);
       nose.rotation.x = Math.PI / 2;
       nose.position.set(0, H * 0.08, L * 0.42);
       nose.castShadow = true;
@@ -130,9 +248,28 @@ function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: TH
       break;
     }
     case "gt": {
-      const cabin = box(W * 0.85, H * 0.42, L * 0.4, paint, 0, H * 0.62, -L * 0.02);
-      const lower = box(W * 0.96, H * 0.42, L * 0.86, paint, 0, H * 0.32, 0);
-      g.add(lower, cabin);
+      const profile: ProfilePt[] = [
+        [-hl * 0.97, H * 0.08, 0.03],
+        [-hl * 1.0, H * 0.24, 0.04],
+        [-hl * 0.8, H * 0.46, 0.09],
+        [-hl * 0.56, H * 0.52, 0.09],
+        [-hl * 0.34, H * 0.68, 0.17],
+        [hl * 0.04, H * 0.7, 0.17],
+        [hl * 0.24, H * 0.46, 0.15],
+        [hl * 0.56, H * 0.3, 0.09],
+        [hl * 0.88, H * 0.22, 0.07],
+        [hl * 1.0, H * 0.12, 0.04],
+        [hl * 0.95, H * 0.04, 0.03],
+        [-hl * 0.95, H * 0.04, 0.03],
+      ];
+      const shell = buildShell(profile, H * 0.08, W * 0.96, paint, {
+        halfLength: hl,
+        noseStart: 0.58,
+        noseAmt: 0.3,
+        tailStart: 0.65,
+        tailAmt: 0.22,
+      });
+      g.add(shell);
       const wshield = box(W * 0.78, H * 0.3, 0.05, glass, 0, H * 0.68, L * 0.2);
       wshield.rotation.x = -0.35;
       g.add(wshield);
@@ -155,17 +292,40 @@ function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: TH
       break;
     }
     case "rally": {
-      const body = box(W * 0.94, H * 0.55, L * 0.78, paint, 0, H * 0.42, 0);
-      g.add(body);
-      const roof = box(W * 0.82, H * 0.3, L * 0.4, paint, 0, H * 0.78, -L * 0.02);
-      g.add(roof);
+      const profile: ProfilePt[] = [
+        [-hl * 0.92, H * 0.1, 0.04],
+        [-hl * 0.95, H * 0.3, 0.06],
+        [-hl * 0.78, H * 0.52, 0.08],
+        [-hl * 0.5, H * 0.58, 0.07],
+        [-hl * 0.3, H * 0.78, 0.14],
+        [hl * 0.08, H * 0.8, 0.14],
+        [hl * 0.26, H * 0.56, 0.12],
+        [hl * 0.5, H * 0.42, 0.08],
+        [hl * 0.8, H * 0.3, 0.06],
+        [hl * 0.95, H * 0.16, 0.05],
+        [hl * 0.9, H * 0.04, 0.03],
+        [-hl * 0.9, H * 0.04, 0.03],
+      ];
+      const shell = buildShell(profile, H * 0.07, W * 0.94, paint, {
+        halfLength: hl,
+        noseStart: 0.62,
+        noseAmt: 0.22,
+        tailStart: 0.68,
+        tailAmt: 0.18,
+      });
+      g.add(shell);
       const scoop = box(W * 0.18, H * 0.08, L * 0.16, darkTrim, 0, H * 0.94, L * 0.08);
       g.add(scoop);
       const wshield = box(W * 0.7, H * 0.22, 0.05, glass, 0, H * 0.72, L * 0.22);
       wshield.rotation.x = -0.3;
       g.add(wshield);
-      const wingDeck = box(W * 0.7, 0.03, L * 0.12, accent, 0, H * 0.72, -L * 0.4);
-      g.add(wingDeck);
+      const rearGlass = box(W * 0.68, H * 0.2, 0.05, glass, 0, H * 0.7, -L * 0.2);
+      rearGlass.rotation.x = 0.3;
+      g.add(rearGlass);
+      const wingDeck = box(W * 0.7, 0.03, L * 0.12, accent, 0, H * 0.84, -L * 0.4);
+      const wingPylonL = box(0.04, H * 0.14, 0.04, darkTrim, -W * 0.28, H * 0.76, -L * 0.4);
+      const wingPylonR = box(0.04, H * 0.14, 0.04, darkTrim, W * 0.28, H * 0.76, -L * 0.4);
+      g.add(wingDeck, wingPylonL, wingPylonR);
       const guardMat = darkTrim;
       const wheelbase = config.wheelbase;
       for (const s of [-1, 1]) {
@@ -188,13 +348,28 @@ function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: TH
       break;
     }
     case "prototype": {
-      const tub = box(W * 0.6, H * 0.4, L * 0.5, paint, 0, H * 0.3, 0);
-      g.add(tub);
-      const nose = new THREE.Mesh(new THREE.ConeGeometry(W * 0.28, L * 0.34, 6), paint);
-      nose.rotation.x = Math.PI / 2;
-      nose.position.set(0, H * 0.2, L * 0.42);
-      g.add(nose);
-      const canopy = box(W * 0.34, H * 0.24, L * 0.28, glass, 0, H * 0.52, L * 0.02);
+      const profile: ProfilePt[] = [
+        [-hl * 0.9, H * 0.06, 0.03],
+        [-hl * 0.95, H * 0.2, 0.05],
+        [-hl * 0.7, H * 0.4, 0.09],
+        [-hl * 0.3, H * 0.46, 0.1],
+        [-hl * 0.08, H * 0.56, 0.12],
+        [hl * 0.1, H * 0.56, 0.12],
+        [hl * 0.3, H * 0.4, 0.1],
+        [hl * 0.65, H * 0.26, 0.08],
+        [hl * 0.95, H * 0.14, 0.04],
+        [hl * 0.98, H * 0.04, 0.02],
+        [-hl * 0.95, H * 0.04, 0.02],
+      ];
+      const shell = buildShell(profile, H * 0.07, W * 0.56, paint, {
+        halfLength: hl,
+        noseStart: 0.5,
+        noseAmt: 0.45,
+        tailStart: 0.55,
+        tailAmt: 0.3,
+      });
+      g.add(shell);
+      const canopy = box(W * 0.34, H * 0.22, L * 0.26, glass, 0, H * 0.5, L * 0.02);
       g.add(canopy);
       const fenderL = box(W * 0.2, H * 0.22, L * 0.9, accent, -W * 0.4, H * 0.24, 0);
       const fenderR = box(W * 0.2, H * 0.22, L * 0.9, accent, W * 0.4, H * 0.24, 0);
@@ -211,12 +386,34 @@ function buildBody(config: VehicleConfig): { group: THREE.Group; brakeLights: TH
       break;
     }
     case "stockcar": {
-      const lower = box(W * 0.98, H * 0.44, L * 0.9, paint, 0, H * 0.3, 0);
-      const cabin = box(W * 0.8, H * 0.32, L * 0.42, paint, 0, H * 0.58, -L * 0.03);
-      g.add(lower, cabin);
+      const profile: ProfilePt[] = [
+        [-hl * 0.95, H * 0.08, 0.04],
+        [-hl * 0.98, H * 0.3, 0.06],
+        [-hl * 0.78, H * 0.5, 0.08],
+        [-hl * 0.5, H * 0.56, 0.07],
+        [-hl * 0.28, H * 0.74, 0.12],
+        [hl * 0.08, H * 0.76, 0.12],
+        [hl * 0.26, H * 0.52, 0.1],
+        [hl * 0.55, H * 0.36, 0.08],
+        [hl * 0.85, H * 0.26, 0.06],
+        [hl * 1.0, H * 0.14, 0.04],
+        [hl * 0.96, H * 0.04, 0.03],
+        [-hl * 0.96, H * 0.04, 0.03],
+      ];
+      const shell = buildShell(profile, H * 0.08, W * 0.98, paint, {
+        halfLength: hl,
+        noseStart: 0.6,
+        noseAmt: 0.2,
+        tailStart: 0.65,
+        tailAmt: 0.15,
+      });
+      g.add(shell);
       const wshield = box(W * 0.72, H * 0.24, 0.05, glass, 0, H * 0.66, L * 0.2);
       wshield.rotation.x = -0.32;
       g.add(wshield);
+      const rearGlass = box(W * 0.7, H * 0.22, 0.05, glass, 0, H * 0.64, -L * 0.2);
+      rearGlass.rotation.x = 0.32;
+      g.add(rearGlass);
       const grille = box(W * 0.7, H * 0.14, 0.04, darkTrim, 0, H * 0.24, L * 0.46);
       g.add(grille);
       const wingDeck = box(W * 0.92, 0.04, L * 0.12, accent, 0, H * 0.72, -L * 0.42);

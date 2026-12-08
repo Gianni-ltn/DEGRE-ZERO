@@ -267,6 +267,7 @@ function emitSkid(wheelIndex: number, pos: THREE.Vector3, yaw: number) {
 // ---------------------------------------------------------------------------
 let prevSpeedKmh = 0;
 let prevPlayerGear: number | null = null;
+let lastImpactSoundAt = -Infinity;
 
 function updateRumble() {
   if (!player) return;
@@ -396,6 +397,19 @@ function spawnCar(
     );
   const start = new CANNON.Vec3(startPos.x, startPos.y, startPos.z);
   const vehicle = new VehicleDynamics(physicsWorld, config, start, trackDef.startHeading);
+  if (isPlayer) {
+    // Only the player's own chassis is wired up: collisions were completely
+    // silent before, and a background AI-vs-AI crash isn't something the
+    // player needs to hear (nor spatialized, which this doesn't attempt).
+    vehicle.chassis.addEventListener("collide", (e: { contact: { getImpactVelocityAlongNormal(): number } }) => {
+      const impactSpeed = Math.abs(e.contact.getImpactVelocityAlongNormal());
+      if (impactSpeed < 1.5) return;
+      const now = performance.now();
+      if (now - lastImpactSoundAt < 180) return;
+      lastImpactSoundAt = now;
+      audio.playImpact(Math.min(1, (impactSpeed - 1.5) / 10));
+    });
+  }
   const visual = buildVehicleVisual(config);
   graphics.scene.add(visual.chassis);
   for (const w of visual.wheels) graphics.scene.add(w.group);

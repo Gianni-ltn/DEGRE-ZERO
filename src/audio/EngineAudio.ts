@@ -145,6 +145,49 @@ export class EngineAudio {
     this.screechGain.gain.setTargetAtTime(Math.max(0, tireSlip01 - 0.3) * 0.5, now, 0.05);
   }
 
+  /** A short low-pitched thump plus a burst of filtered noise for a car
+   * impact (wall or another car) - collisions were completely silent
+   * before, which reads as the cars not actually touching anything.
+   * `intensity` (roughly 0..1, from relative impact speed) scales both
+   * volume and how much high-frequency "crunch" noise is mixed in. */
+  playImpact(intensity: number) {
+    if (!this.ctx || !this.started) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const amt = Math.max(0, Math.min(1, intensity));
+
+    const thump = ctx.createOscillator();
+    thump.type = "sine";
+    thump.frequency.setValueAtTime(90, now);
+    thump.frequency.exponentialRampToValueAtTime(35, now + 0.18);
+    const thumpGain = ctx.createGain();
+    thumpGain.gain.setValueAtTime(0.1 + amt * 0.5, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    thump.connect(thumpGain);
+    thumpGain.connect(this.master);
+    thump.start(now);
+    thump.stop(now + 0.22);
+
+    const size = Math.floor(ctx.sampleRate * 0.12);
+    const buffer = ctx.createBuffer(1, size, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < size; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / size);
+    const crunch = ctx.createBufferSource();
+    crunch.buffer = buffer;
+    const crunchFilter = ctx.createBiquadFilter();
+    crunchFilter.type = "bandpass";
+    crunchFilter.frequency.value = 900 + amt * 1400;
+    crunchFilter.Q.value = 0.8;
+    const crunchGain = ctx.createGain();
+    crunchGain.gain.setValueAtTime(0.08 + amt * 0.4, now);
+    crunchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    crunch.connect(crunchFilter);
+    crunchFilter.connect(crunchGain);
+    crunchGain.connect(this.master);
+    crunch.start(now);
+    crunch.stop(now + 0.14);
+  }
+
   setMasterVolume(v: number) {
     if (this.master) this.master.gain.value = v;
   }

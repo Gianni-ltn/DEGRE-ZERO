@@ -392,6 +392,19 @@ canvas {
   background: var(--danger);
   color: #fff;
 }
+.hud-tires {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px;
+  margin-left: 10px;
+}
+.hud-tire {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #4aa3ff;
+  transition: background 0.3s ease;
+}
 .hud-hints {
   position: absolute;
   bottom: 4px;

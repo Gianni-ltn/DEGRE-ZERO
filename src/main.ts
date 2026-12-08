@@ -790,6 +790,12 @@ function step(dt: number) {
       autopilotActive: playerAutopilotEnabled,
       position,
       totalRacers: raceCars.length,
+      tireTempsC: [
+        player.vehicle.wheels[0].tireTempC,
+        player.vehicle.wheels[1].tireTempC,
+        player.vehicle.wheels[2].tireTempC,
+        player.vehicle.wheels[3].tireTempC,
+      ],
     },
     { x: player.visual.chassis.position.x, z: player.visual.chassis.position.z },
     chassisYaw

@@ -17,6 +17,7 @@ export interface HudData {
   autopilotActive: boolean;
   position: number;
   totalRacers: number;
+  tireTempsC: [number, number, number, number]; // FL, FR, RL, RR
 }
 
 /** Pure-DOM HUD (crisper text than canvas at any resolution) plus a small
@@ -33,6 +34,7 @@ export class HUD {
   private tcEl: HTMLDivElement;
   private autopilotEl: HTMLDivElement;
   private positionEl: HTMLDivElement;
+  private tireEls: HTMLSpanElement[];
   private minimapCanvas: HTMLCanvasElement;
   private minimapCtx: CanvasRenderingContext2D;
   private minimapPoints: { x: number; y: number }[] = [];
@@ -64,6 +66,12 @@ export class HUD {
             <span class="hud-abs">ABS</span>
             <span class="hud-tc">TC</span>
           </div>
+          <div class="hud-tires">
+            <span class="hud-tire hud-tire-fl"></span>
+            <span class="hud-tire hud-tire-fr"></span>
+            <span class="hud-tire hud-tire-rl"></span>
+            <span class="hud-tire hud-tire-rr"></span>
+          </div>
         </div>
       </div>
       <div class="hud-hints">WASD/Flèches: conduire · Espace: frein à main · C: caméra · P: pilote auto · Retour arrière: rembobiner · R: réinitialiser · Échap: menu</div>
@@ -80,6 +88,9 @@ export class HUD {
     this.tcEl = this.root.querySelector(".hud-tc") as HTMLDivElement;
     this.autopilotEl = this.root.querySelector(".hud-autopilot") as HTMLDivElement;
     this.positionEl = this.root.querySelector(".hud-position") as HTMLDivElement;
+    this.tireEls = [".hud-tire-fl", ".hud-tire-fr", ".hud-tire-rl", ".hud-tire-rr"].map(
+      (sel) => this.root.querySelector(sel) as HTMLSpanElement
+    );
     this.minimapCanvas = this.root.querySelector(".hud-minimap") as HTMLCanvasElement;
     this.minimapCtx = this.minimapCanvas.getContext("2d")!;
   }
@@ -136,6 +147,14 @@ export class HUD {
     this.absEl.classList.toggle("active", data.absActive);
     this.tcEl.classList.toggle("active", data.tcActive || data.wheelspin > 0.4);
     this.autopilotEl.classList.toggle("active", data.autopilotActive);
+
+    for (let i = 0; i < 4; i++) {
+      const t = data.tireTempsC[i];
+      // Blue (cold) -> green (optimal window) -> red (overheated), matching
+      // the grip trapezoid in VehicleDynamics' tireTempGripFactor().
+      const color = t < 82 ? "#4aa3ff" : t > 108 ? "#ff3b3b" : "#33d17a";
+      this.tireEls[i].style.background = color;
+    }
 
     if (data.totalRacers > 1) {
       this.positionEl.textContent = `P${data.position}/${data.totalRacers}`;

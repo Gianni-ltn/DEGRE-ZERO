@@ -15,6 +15,9 @@ export class EngineAudio {
   private screechGain!: GainNode;
   private screechFilter!: BiquadFilterNode;
   private started = false;
+  private opponentVoices: { osc: OscillatorNode; gain: GainNode; panner: StereoPannerNode }[] = [];
+  private readonly maxOpponentVoices = 6;
+  private readonly opponentAudibleRange = 110;
 
   init() {
     if (this.started) return;
@@ -97,6 +100,33 @@ export class EngineAudio {
     this.ctx?.resume();
   }
 
+  /** A short percussive click/thunk for gear changes - real shifts have an
+   * audible mechanical cue, and silent instant gear swaps read as the
+   * drivetrain not being there at all. */
+  playShiftClick() {
+    if (!this.ctx || !this.started) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const click = ctx.createBufferSource();
+    const size = Math.floor(ctx.sampleRate * 0.06);
+    const buffer = ctx.createBuffer(1, size, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < size; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / size);
+    click.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = 650;
+    filter.Q.value = 1.2;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.35, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    click.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    click.start(now);
+    click.stop(now + 0.07);
+  }
+
   update(rpm: number, idleRpm: number, redline: number, speedKmh: number, tireSlip01: number) {
     if (!this.ctx || !this.started) return;
     const now = this.ctx.currentTime;
@@ -117,5 +147,53 @@ export class EngineAudio {
 
   setMasterVolume(v: number) {
     if (this.master) this.master.gain.value = v;
+  }
+
+  private ensureOpponentVoices() {
+    if (!this.ctx) return;
+    while (this.opponentVoices.length < this.maxOpponentVoices) {
+      const ctx = this.ctx;
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.value = 70;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const panner = ctx.createStereoPanner();
+      osc.connect(gain);
+      gain.connect(panner);
+      panner.connect(this.master);
+      osc.start();
+      this.opponentVoices.push({ osc, gain, panner });
+    }
+  }
+
+  /** A race with silent opponents feels eerie - this drives a small pool of
+   * simplified engine voices (no harmonics/noise layers, just the one
+   * oscillator each) for the nearest few AI cars, with per-car pitch from
+   * their RPM, stereo pan from their bearing relative to the player, and
+   * gain falling off with distance. Reusing one pool rather than a full
+   * EngineAudio-per-car keeps the node count bounded regardless of how
+   * many opponents are on track. */
+  updateOpponents(cars: { rpm: number; idleRpm: number; redline: number; distance: number; pan: number }[]) {
+    if (!this.ctx || !this.started) return;
+    this.ensureOpponentVoices();
+    const now = this.ctx.currentTime;
+    const audible = [...cars]
+      .filter((c) => c.distance < this.opponentAudibleRange)
+      .sort((a, b) => a.distance - b.distance)
+      .slice(0, this.maxOpponentVoices);
+    for (let i = 0; i < this.opponentVoices.length; i++) {
+      const v = this.opponentVoices[i];
+      const car = audible[i];
+      if (!car) {
+        v.gain.gain.setTargetAtTime(0, now, 0.2);
+        continue;
+      }
+      const rpmNorm = Math.max(0, Math.min(1, (car.rpm - car.idleRpm) / (car.redline - car.idleRpm)));
+      v.osc.frequency.setTargetAtTime(28 + rpmNorm * 165, now, 0.08);
+      const falloff = Math.max(0, 1 - car.distance / this.opponentAudibleRange);
+      v.gain.gain.setTargetAtTime(falloff * falloff * 0.22, now, 0.15);
+      v.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, car.pan)), now, 0.15);
+    }
   }
 }

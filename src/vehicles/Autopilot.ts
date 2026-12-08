@@ -70,7 +70,11 @@ export class Autopilot {
     return this.lastIndex;
   }
 
-  update(vehicle: VehicleDynamics, dt = 1 / 120): VehicleInput {
+  update(
+    vehicle: VehicleDynamics,
+    dt = 1 / 120,
+    nearbyCars: { position: THREE.Vector3; speedMs: number }[] = []
+  ): VehicleInput {
     this.elapsed += dt;
     const p = vehicle.chassis.position;
     const pos = new THREE.Vector3(p.x, p.y, p.z);
@@ -98,7 +102,28 @@ export class Autopilot {
     const curvatureToTarget = (2 * dx) / (ld * ld);
     const desiredWheelAngle = Math.atan(vehicle.config.wheelbase * curvatureToTarget);
     const maxSteerRad = (vehicle.config.maxSteerDeg * Math.PI) / 180;
-    const steer = Math.max(-1, Math.min(1, (desiredWheelAngle / maxSteerRad) * 1.7));
+    let steer = Math.max(-1, Math.min(1, (desiredWheelAngle / maxSteerRad) * 1.7));
+
+    // Opponent awareness: pure-pursuit on its own only ever follows the
+    // track line, so an AI car ahead that's braking or going slower gets
+    // rear-ended rather than let past or followed at a safe gap. Find the
+    // closest car ahead in roughly this car's own lane and (a) cap the
+    // speed target to its pace rather than outrunning it, (b) nudge the
+    // steering sideways, away from it, so a gap on either side is used
+    // for an overtake instead of just sitting on its bumper.
+    let blockerSpeedMs: number | null = null;
+    let avoidSteerBias = 0;
+    for (const other of nearbyCars) {
+      const toOther = new THREE.Vector3().subVectors(other.position, pos);
+      const fAhead = toOther.dot(forward);
+      const rOffset = toOther.dot(right);
+      if (fAhead > 0.5 && fAhead < 14 && Math.abs(rOffset) < 2.1) {
+        const closeness = Math.max(0, 1 - fAhead / 14);
+        if (blockerSpeedMs === null || other.speedMs < blockerSpeedMs) blockerSpeedMs = other.speedMs;
+        avoidSteerBias += (rOffset >= 0 ? -1 : 1) * closeness * 0.3;
+      }
+    }
+    steer = Math.max(-1, Math.min(1, steer + avoidSteerBias));
 
     // Scan curvature from close-in out to a braking-distance horizon so a
     // tight corner just beyond the steering look-ahead is still caught in
@@ -118,6 +143,9 @@ export class Autopilot {
     // Keep the opening-seconds pace modest while cars are still merging off
     // their grid slots, so a crossing path is a slow nudge, not a t-bone.
     if (mergeT < 1) targetSpeed = Math.min(targetSpeed, 16 + mergeT * 14);
+    if (blockerSpeedMs !== null) {
+      targetSpeed = Math.min(targetSpeed, Math.max(4, blockerSpeedMs - 0.5));
+    }
 
     let throttle = 0;
     let brake = 0;

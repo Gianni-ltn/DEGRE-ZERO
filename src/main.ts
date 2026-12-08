@@ -266,6 +266,7 @@ function emitSkid(wheelIndex: number, pos: THREE.Vector3, yaw: number) {
 // Rumble feedback (player only).
 // ---------------------------------------------------------------------------
 let prevSpeedKmh = 0;
+let prevPlayerGear: number | null = null;
 
 function updateRumble() {
   if (!player) return;
@@ -498,6 +499,7 @@ function startRace(setup: RaceSetup) {
   raceActive = true;
   paused = false;
   prevSpeedKmh = 0;
+  prevPlayerGear = null;
   clock.getDelta();
 }
 
@@ -704,7 +706,16 @@ function step(dt: number) {
       player!.vehicle.step(physics!, fixedDt, playerInput);
       for (const car of raceCars) {
         if (car.isPlayer || !car.autopilot) continue;
-        const aiInput = car.autopilot.update(car.vehicle, fixedDt);
+        const nearby = raceCars
+          .filter((other) => other !== car)
+          .map((other) => {
+            const p = other.vehicle.chassis.position;
+            return {
+              position: new THREE.Vector3(p.x, p.y, p.z),
+              speedMs: (other.vehicle.speedKmh * 1000) / 3600,
+            };
+          });
+        const aiInput = car.autopilot.update(car.vehicle, fixedDt, nearby);
         car.vehicle.step(physics!, fixedDt, aiInput);
       }
       captureRewindFrame();
@@ -760,6 +771,30 @@ function step(dt: number) {
     player.vehicle.speedKmh,
     player.vehicle.wheelspinFx
   );
+  if (prevPlayerGear !== null && prevPlayerGear !== player.vehicle.gear) {
+    audio.playShiftClick();
+  }
+  prevPlayerGear = player.vehicle.gear;
+
+  {
+    const playerPos = player.visual.chassis.position;
+    const playerRight = new THREE.Vector3(1, 0, 0).applyQuaternion(player.visual.chassis.quaternion);
+    const opponents = raceCars
+      .filter((c) => !c.isPlayer)
+      .map((c) => {
+        const toCar = new THREE.Vector3().subVectors(c.visual.chassis.position, playerPos);
+        const distance = toCar.length();
+        const pan = distance > 0.01 ? toCar.clone().normalize().dot(playerRight) : 0;
+        return {
+          rpm: c.vehicle.rpm,
+          idleRpm: c.vehicle.config.engine.idleRpm,
+          redline: c.vehicle.config.engine.redline,
+          distance,
+          pan,
+        };
+      });
+    audio.updateOpponents(opponents);
+  }
 
   const standings = computeStandings();
   const position = standings.indexOf(player) + 1;

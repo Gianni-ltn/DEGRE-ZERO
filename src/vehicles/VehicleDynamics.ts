@@ -29,6 +29,7 @@ export interface WheelRuntime {
   slipRatio: number;
   slipAngle: number;
   loadN: number;
+  tireTempC: number;
   worldPosition: CANNON.Vec3;
   worldQuaternion: CANNON.Quaternion;
 }
@@ -41,6 +42,30 @@ export interface VehicleInput {
   autoGear: boolean;
   shiftUp?: boolean;
   shiftDown?: boolean;
+}
+
+// Tires start cold (below operating temperature, like a real race start)
+// and build heat from slip, so the opening seconds of a race are
+// deliberately a bit greasier - the classic "warm your tires up" sim cue.
+const TIRE_COLD_START_C = 45;
+const TIRE_AMBIENT_C = 22;
+const TIRE_OPTIMAL_LOW_C = 82;
+const TIRE_OPTIMAL_HIGH_C = 108;
+
+/** 1.0 across the optimal window, falling off toward both a cold/hard
+ * compound (greasy, low temperature) and an overheated/greasy one (past
+ * the high end) - a simple trapezoid rather than a full thermal/wear
+ * model, but enough to make tire temperature matter for grip. */
+function tireTempGripFactor(tempC: number): number {
+  if (tempC < TIRE_OPTIMAL_LOW_C) {
+    const t = Math.max(0, (tempC - TIRE_AMBIENT_C) / (TIRE_OPTIMAL_LOW_C - TIRE_AMBIENT_C));
+    return 0.72 + 0.28 * Math.min(1, t);
+  }
+  if (tempC > TIRE_OPTIMAL_HIGH_C) {
+    const over = Math.min(1, (tempC - TIRE_OPTIMAL_HIGH_C) / 45);
+    return 1 - 0.3 * over;
+  }
+  return 1;
 }
 
 export class VehicleDynamics {
@@ -125,6 +150,7 @@ export class VehicleDynamics {
         slipRatio: 0,
         slipAngle: 0,
         loadN: 0,
+        tireTempC: TIRE_COLD_START_C,
         worldPosition: new CANNON.Vec3(),
         worldQuaternion: new CANNON.Quaternion(),
       };
@@ -372,7 +398,8 @@ export class VehicleDynamics {
       // redistributing it for free.
       const loadRatio = wheel.loadN / tire.nominalLoad;
       const muLoadFactor = Math.max(0.55, 1 - tire.loadSensitivity * (loadRatio - 1));
-      const mu = tire.peakMu * wheel.surfaceGrip * muLoadFactor;
+      const tempFactor = tireTempGripFactor(wheel.tireTempC);
+      const mu = tire.peakMu * wheel.surfaceGrip * muLoadFactor * tempFactor;
       const fzNorm = wheel.loadN;
       // Brush-tire style: raw stiffness * slip * load, saturating at the
       // friction-ellipse limit below. Stiffness coefficients are calibrated so
@@ -392,7 +419,21 @@ export class VehicleDynamics {
       // Rolling resistance opposes forward motion at low slip.
       const rr = tire.rollingResistance * wheel.surfaceRolling * fzNorm;
       fx -= Math.sign(vForward) * Math.min(rr, Math.abs(fx0) * 0.15 + rr);
+
+      // Slip energy heats the tire; more load means more contact-patch
+      // friction work for the same slip. Heating only happens while the
+      // tire is actually loaded and sliding - just rolling along barely
+      // warms it at all, same as a real tire needs real cornering/braking
+      // load to come up to temperature.
+      const slipHeat = (Math.abs(slipRatio) * 55 + Math.abs(slipAngle) * 140) * (fzNorm / tire.nominalLoad);
+      wheel.tireTempC += slipHeat * dt;
     }
+    // Cooling runs regardless of ground contact - airflow past an airborne
+    // or barely-loaded tire still carries heat away, just as it does when
+    // it's planted but not sliding.
+    const airflowCooling = 0.015 + Math.min(0.05, this.speedKmh / 2200);
+    wheel.tireTempC -= (wheel.tireTempC - TIRE_AMBIENT_C) * airflowCooling * dt * 60;
+    wheel.tireTempC = Math.max(TIRE_AMBIENT_C, Math.min(160, wheel.tireTempC));
 
     if (wheel.isGrounded) {
       const forceVec = new CANNON.Vec3(

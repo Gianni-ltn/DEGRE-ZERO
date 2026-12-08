@@ -434,6 +434,33 @@ export class VehicleDynamics {
     for (const w of this.wheels) this.integrateWheel(dt, w, input);
 
     this.applyAero();
+    this.applyRollPitchStability(dt);
+  }
+
+  /** A real chassis resists tipping over far more than cannon-es's generic
+   * rigid-body damping alone gives it - a proper fix would model the
+   * suspension's geometric anti-roll resistance directly, but short of
+   * that, this damps roll (rotation about the forward axis) and pitch
+   * (about the right axis) harder than the body's general angular
+   * damping, while leaving yaw (steering/drift rotation about the up
+   * axis) untouched, so the car stops unrealistically tumbling/flipping
+   * off bumps and launches without feeling deadened in a normal slide.
+   * The decay is expressed as "fraction of roll/pitch spin left after a
+   * full second" and converted to a per-substep factor via dt, rather
+   * than a flat per-step multiplier - this runs once per fixed 1/120s
+   * substep, and a flat 0.8-ish multiplier at 120Hz would kill all body
+   * roll almost instantly instead of calming it over a few tenths of a
+   * second. */
+  private applyRollPitchStability(dt: number) {
+    const local = new CANNON.Vec3();
+    this.chassis.vectorToLocalFrame(this.chassis.angularVelocity, local);
+    const remainingPerSecond = 0.12;
+    const k = Math.pow(remainingPerSecond, dt);
+    local.x *= k;
+    local.z *= k;
+    const worldAgain = new CANNON.Vec3();
+    this.chassis.vectorToWorldFrame(local, worldAgain);
+    this.chassis.angularVelocity.copy(worldAgain);
   }
 
   private applyAero() {

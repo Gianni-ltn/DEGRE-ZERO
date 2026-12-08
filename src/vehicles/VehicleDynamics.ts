@@ -320,7 +320,18 @@ export class VehicleDynamics {
     }
 
     const inShift = this.shiftTimer > 0;
-    const engineTorque = inShift ? 0 : torqueAt(cfg.engine.curve, this.rpm) * input.throttle;
+    // Off-throttle, a real engine doesn't freewheel - compression and pumping
+    // losses push back through the drivetrain (why lifting off mid-corner
+    // tightens the line, and why downshifting a real car slows it down).
+    // Blend smoothly from full engine torque at full throttle to a braking
+    // torque (scaled off the same RPM-dependent curve, so it's stronger
+    // high in the rev range) at zero throttle, rather than just cutting to
+    // nothing the instant the pedal is lifted.
+    const peakTorqueAtRpm = torqueAt(cfg.engine.curve, this.rpm);
+    const engineBrakeTorque = -peakTorqueAtRpm * 0.12;
+    const engineTorque = inShift
+      ? 0
+      : peakTorqueAtRpm * input.throttle + engineBrakeTorque * (1 - input.throttle);
     let wheelTorqueTotal =
       (engineTorque * Math.abs(ratio) * cfg.gearbox.finalDrive * cfg.gearbox.efficiency) *
       Math.sign(ratio || 1);

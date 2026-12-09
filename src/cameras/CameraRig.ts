@@ -47,14 +47,24 @@ export class CameraRig {
       camera.fov = this.baseFov + Math.min(14, speedKmh / 22);
       camera.updateProjectionMatrix();
     } else if (this.mode === "cockpit") {
+      // The car bodies are built as one solid lofted shell (no hollow cabin
+      // cut out of it), so any point below the roofline sits inside solid
+      // geometry - which is exactly what made this view clip into the
+      // dashboard/windshield before. Mounted just above the highest roofline
+      // across every discipline (rally's is the tallest, at H*0.8) instead,
+      // close to the windshield rather than far forward like "hood", for a
+      // driver-eye-adjacent vantage that's guaranteed to clear the body.
       const seat = chassisPos
         .clone()
-        .addScaledVector(up, carHeight * 0.55)
-        .addScaledVector(forward, carLength * 0.05);
+        .addScaledVector(up, carHeight * 1.04)
+        .addScaledVector(forward, carLength * 0.08);
       camera.position.copy(seat);
-      camera.quaternion.copy(chassisQuat);
-      camera.rotateY(Math.PI);
-      camera.fov = 78;
+      const target = chassisPos
+        .clone()
+        .addScaledVector(up, carHeight * 0.35)
+        .addScaledVector(forward, carLength * 3);
+      camera.lookAt(target);
+      camera.fov = 72;
       camera.updateProjectionMatrix();
     } else if (this.mode === "hood") {
       // Mounted high and well forward so it clears the cockpit/halo/roof
